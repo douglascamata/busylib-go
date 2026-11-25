@@ -2,6 +2,25 @@
 
 These instructions apply to the whole repository.
 
+## Emulator testing
+
+Use the [official BUSY Bar emulator](https://github.com/busy-app/busybar-emulator)
+to verify HTTP and WebSocket changes against emulated firmware. From the
+emulator checkout, start the headless server with Node 24 and a temporary data
+directory:
+
+```bash
+node packages/server/index.mjs --port 0 --data "$(mktemp -d)"
+```
+
+In this repository, set `BUSYBAR_EMULATOR_URL` to the API address the server
+prints. Run `go test -count=1 -tags smoke ./smoke/ -run '^TestSystem$'` for a
+basic HTTP check, or select the tests that cover the change. Use loopback HTTP
+fixtures for responses the emulator cannot produce on demand. The official
+emulator listens on loopback only. Run mDNS discovery tests on a
+multicast-capable network. `make smoke-test` uses the same separate emulator
+as CI, pinned in `scripts/emulator-revision`.
+
 ## Changelog
 
 Add a Changie fragment for every user-facing change, in the same commit:
