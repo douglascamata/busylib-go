@@ -128,8 +128,7 @@ func resolveAddr(cfg Config) (string, bool, error) {
 // Addr returns the normalized origin the client talks to, e.g. http://10.0.4.20.
 func (c *Client) Addr() string { return c.addr }
 
-// APISemver returns the API version reported by the device, or "" before the
-// first successful request.
+// APISemver returns the cached device API version, or "" while it is unknown.
 func (c *Client) APISemver() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -308,9 +307,6 @@ func (c *Client) ensureVersion(ctx context.Context) error {
 		err = errors.New("busybar: device returned an empty API version")
 	}
 	c.mu.Lock()
-	if err == nil {
-		c.apiSemver = v.APISemver
-	}
 	fetch.err = err
 	c.versionFetch = nil
 	close(fetch.done)

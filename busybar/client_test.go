@@ -156,6 +156,32 @@ func TestVersionFetchedOnceAndHeadersSet(t *testing.T) {
 	}
 }
 
+func TestSystemVersionGetUpdatesCache(t *testing.T) {
+	d := newFakeDevice(t)
+	c := d.client(t, Config{})
+	ctx := context.Background()
+
+	for i, version := range []string{"25.0.0", "26.0.0"} {
+		d.mu.Lock()
+		d.semver = version
+		d.mu.Unlock()
+
+		info, err := c.SystemVersionGet(ctx)
+		if err != nil || info.APISemver != version {
+			t.Fatalf("version lookup: %+v, %v", info, err)
+		}
+		if got := c.APISemver(); got != version {
+			t.Errorf("cached version = %q, want %q", got, version)
+		}
+		if _, err := c.SettingsNameGet(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.versions.Load(); int(got) != i+1 {
+			t.Errorf("/version requests = %d, want %d", got, i+1)
+		}
+	}
+}
+
 func TestConcurrentCallsShareOneVersionFetch(t *testing.T) {
 	d := newFakeDevice(t)
 	c := d.client(t, Config{})
