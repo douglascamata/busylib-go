@@ -154,8 +154,8 @@ type HTTPError struct {
 	StatusCode int
 	Status     string
 	Body       []byte
-	// Message is the "error" or "message" field of a JSON body, the plain text
-	// body, or the HTTP status line.
+	// Message is the "error" or "message" field of a JSON object, a JSON string,
+	// the plain text body, or the HTTP status line.
 	Message string
 }
 
@@ -164,19 +164,19 @@ func (e *HTTPError) Error() string { return e.Message }
 func newHTTPError(res *http.Response) *HTTPError {
 	body, _ := io.ReadAll(res.Body)
 	e := &HTTPError{StatusCode: res.StatusCode, Status: res.Status, Body: body}
-	if strings.Contains(res.Header.Get("Content-Type"), "application/json") {
-		var parsed struct {
-			Error   string `json:"error"`
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(body, &parsed) == nil {
-			e.Message = parsed.Error
-			if e.Message == "" {
-				e.Message = parsed.Message
-			}
-		}
-	} else {
+	var payload any
+	if json.Unmarshal(body, &payload) != nil {
 		e.Message = strings.TrimSpace(string(body))
+	} else {
+		switch value := payload.(type) {
+		case map[string]any:
+			e.Message, _ = value["error"].(string)
+			if e.Message == "" {
+				e.Message, _ = value["message"].(string)
+			}
+		case string:
+			e.Message = value
+		}
 	}
 	if e.Message == "" {
 		e.Message = "HTTP " + res.Status
