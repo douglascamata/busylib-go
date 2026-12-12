@@ -32,6 +32,9 @@ type DisplayDrawParams struct {
 }
 
 // DisplayDraw shows elements on the display.
+// Firmware 1.6.2-rc returns HTTP 409 during BUSY or CUSTOM work, rest or
+// pause at any priority. To update an existing drawing, the same application
+// can match or exceed its priority. Another application must exceed it.
 func (c *Client) DisplayDraw(ctx context.Context, params DisplayDrawParams) error {
 	if params.Priority == 0 {
 		params.Priority = 50
