@@ -116,14 +116,30 @@ can try again.
 
 ### Display frames
 
-`DisplayScreenFrameGet` returns the device's raw bytes or RGBA. Turn RGBA into
-a standard image with `frame.ToImage`:
+`DisplayScreenFrameGet` returns raw device bytes or RGBA. Use `frame.ToImage`
+for HTTP RGBA bytes or `u.Frame.Image()` for a decoded StateStream frame.
+This example enlarges the front display and centers it in a square PNG.
 
 ```go
 rgba, err := bar.DisplayScreenFrameGet(ctx, frame.Front, busybar.FrameRGBA)
+if err != nil {
+    return err
+}
 w, h := frame.Dimensions(frame.Front)
-png.Encode(file, frame.ToImage(rgba, w, h))
+img, err := frame.Scale(frame.ToImage(rgba, w, h), 4)
+if err != nil {
+    return err
+}
+tile, err := frame.Pad(img, 288, 288, color.Black)
+if err != nil {
+    return err
+}
+return png.Encode(file, tile)
 ```
+
+`Scale` repeats each pixel by a positive integer factor. `Pad` accepts a
+fill color (`nil` for opaque black) and rejects sizes that would crop the
+image. Both return a new RGBA image with a 64 MiB limit on pixel data.
 
 ### Timers
 
@@ -568,6 +584,23 @@ Each `Update` embeds the decoded protobuf message, so `u.GetPower()`,
 `u.GetWifi()` and friends are available. The `statestream.BatteryStatus`,
 `WifiSecurity`, `BleStatus`, ... functions map protobuf enums to the string
 values the HTTP API uses.
+
+Use `st.InputEvents()` in the data callback to read physical input in update
+order. The selector reports a position only when it moves. The helper skips
+unknown events. You can still read them with `u.GetInput()`.
+
+```go
+for _, event := range st.InputEvents() {
+    switch event.Kind {
+    case statestream.InputPress, statestream.InputRelease:
+        fmt.Println(event.Key, event.Kind) // e.g. busybar.KeyOK
+    case statestream.InputSelector:
+        fmt.Println("selector", event.Key) // e.g. busybar.KeyBusy
+    case statestream.InputEncoder:
+        fmt.Println("wheel steps", event.Delta) // signed, can be zero
+    }
+}
+```
 
 Timer updates also provide `u.Timer`, a decoded `*busybar.BusySnapshot`. Use
 `u.Timer.StateAt(time.Now())` for the same calculation as HTTP snapshots.

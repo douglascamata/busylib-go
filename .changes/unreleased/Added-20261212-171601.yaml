@@ -1,0 +1,3 @@
+kind: Added
+body: Use frame.Scale and frame.Pad to enlarge and center HTTP or StateStream screenshots with a choice of background color.
+time: 2026-12-12T17:16:01.992686+01:00
