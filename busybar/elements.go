@@ -32,14 +32,15 @@ const (
 type Font string
 
 const (
-	FontTiny       Font = "tiny"
-	FontSmall      Font = "small"
-	FontNormal     Font = "normal"
-	FontCondensed  Font = "condensed"
-	FontBold       Font = "bold"
-	FontLarge      Font = "large"
-	FontExtraLarge Font = "extra_large"
-	FontGlobal     Font = "global"
+	FontTiny        Font = "tiny"
+	FontSmall       Font = "small"
+	FontNormal      Font = "normal"
+	FontCondensed   Font = "condensed"
+	FontBold        Font = "bold"
+	FontLarge       Font = "large"
+	FontExtraLarge  Font = "extra_large"
+	FontGlobal      Font = "global"
+	FontSuperscript Font = "superscript"
 )
 
 // ElementBase holds the fields shared by every element. Colors are #RRGGBBAA.

@@ -311,17 +311,26 @@ The default font is small. One line supports tiny, small, normal, condensed,
 bold, large, and extra_large; two lines support the first five. `Font` applies
 to both lines. Set `Line2Font` to give the second line its own font, such as
 `Font: busybar.FontBold, Line2Font: busybar.FontTiny`. Each line uses the offset
-for its own font. Layout offsets and asset paths follow busylib-py. Long lines
-scroll using an approximate character budget. Colors use `#RRGGBBAA` through
+for its own font. Layout offsets and asset paths follow busylib-py. Each line
+scrolls only if its measured width exceeds the space left after the icon and
+gap. Use `busybar.MeasureText` to check the size in pixels before drawing.
+Colors use `#RRGGBBAA` through
 `Color`, `Line2Color`, and `BackgroundColor`. Backgrounds need API 24.3.0;
 `Notify` checks the device version.
 When using `BuildNotification` directly, the caller is responsible for that version requirement.
 
 Icons: check, error, info, low_battery, clock, hourglass, start, setup.
-Sounds: event, reminder, volume. Priority defaults to 50;
-`busybar.NotificationPriorityInterrupt` (91) places the message above a Busy session.
-Clear it with `bar.DisplayClear(ctx, "laundry")`. Sound uses a separate request:
-a draw error prevents sound, while a sound error can follow a successful draw.
+Sounds: event, reminder, volume. Priority defaults to 50.
+On firmware 1.6.2-rc, BUSY and CUSTOM sessions block draws during work, rest
+and pause. The device returns HTTP 409 even at
+`busybar.NotificationPriorityInterrupt` (91) or 100. To update an existing
+drawing, use the same application name and an equal or higher priority.
+Another application needs a higher priority or it gets HTTP 409.
+
+Clear the notification with `bar.DisplayClear(ctx, "laundry")`. A draw error
+prevents sound playback. On firmware 1.6.2-rc a missing sound file returns
+HTTP 404 after the draw succeeds. The notification stays on screen.
+Older firmware can accept the request without playing the sound.
 
 ### Upload custom icons and sounds
 

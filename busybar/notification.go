@@ -4,12 +4,12 @@ package busybar
 import (
 	"context"
 	"fmt"
-	"unicode/utf8"
 )
 
 const (
 	NotificationPriorityDefault = 50
-	// NotificationPriorityInterrupt places a notification above a running Busy session.
+	// NotificationPriorityInterrupt retains the legacy high priority. Firmware
+	// 1.6.2-rc rejects all draws during BUSY or CUSTOM work, rest or pause.
 	NotificationPriorityInterrupt = 91
 )
 
@@ -81,8 +81,8 @@ var fonts = map[Font]fontLayout{
 }
 
 // BuildNotification returns display elements without contacting a device. Callers can edit
-// the returned elements or send them with Client.DisplayDraw. Long lines use
-// Python's approximate character budget, not exact glyph measurement.
+// the returned elements or send them with Client.DisplayDraw. Lines scroll
+// when their measured width exceeds the space beside the icon.
 func BuildNotification(text string, opts NotificationOptions) (DisplayDrawParams, error) {
 	if opts.Font == "" {
 		opts.Font = FontSmall
@@ -163,7 +163,11 @@ func BuildNotification(text string, opts NotificationOptions) (DisplayDrawParams
 			Text:        line.text, Font: line.font, Color: line.color,
 		}
 		available := 72 - x
-		if utf8.RuneCountInString(line.text) > max(1, 12*available/72) {
+		metrics, err := MeasureText(line.text, line.font)
+		if err != nil {
+			return DisplayDrawParams{}, err
+		}
+		if metrics.Width > available {
 			element.Width, element.ScrollRate = available, 1200
 		}
 		params.Elements = append(params.Elements, element)
@@ -173,7 +177,8 @@ func BuildNotification(text string, opts NotificationOptions) (DisplayDrawParams
 
 // Notify draws the message, then plays the optional sound with the same
 // application name. If drawing fails, sound is not played. A sound error can
-// occur after a successful draw; these are two separate device requests.
+// occur after a successful draw. For example, firmware 1.6.2-rc returns
+// HTTP 404 for a missing audio file and leaves the notification on screen.
 func (c *Client) Notify(ctx context.Context, text string, opts NotificationOptions) error {
 	if opts.Sound != "" && opts.CustomSound != nil {
 		return fmt.Errorf("notification: select either Sound or CustomSound")

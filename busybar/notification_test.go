@@ -24,7 +24,11 @@ func TestBuildLayouts(t *testing.T) {
 		{"extra large centered", "Ready", busybar.NotificationOptions{Font: busybar.FontExtraLarge}, 2, 8, 0, 0},
 		{"narrow icon", "Ready", busybar.NotificationOptions{Icon: "clock"}, 7, 7, 0, 0},
 		{"wide icon scroll", "A long notification", busybar.NotificationOptions{Icon: "start"}, 13, 7, 59, 1200},
-		{"unicode counts characters", "éééééééé", busybar.NotificationOptions{}, 2, 7, 0, 0},
+		{"unicode", "éééééééé", busybar.NotificationOptions{}, 2, 7, 0, 0},
+		{"many narrow letters", "iiiiiiiiiiiiiiii", busybar.NotificationOptions{}, 2, 7, 0, 0},
+		{"few wide letters", "WWWWWWW", busybar.NotificationOptions{Font: busybar.FontBold}, 2, 7, 70, 1200},
+		{"exact fit", "Laundry done", busybar.NotificationOptions{Font: busybar.FontBold}, 2, 7, 0, 0},
+		{"one pixel over", "WWWWWWWWWW", busybar.NotificationOptions{Icon: "start"}, 13, 7, 59, 1200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			params, err := busybar.BuildNotification(tc.text, tc.opts)
@@ -134,8 +138,8 @@ func TestNotifyWireAndFailureOrdering(t *testing.T) {
 	}{
 		{"draw then sound", "27.5.0", "event", 200, 200, 2, false},
 		{"draw only", "24.3.0", "", 200, 200, 1, false},
-		{"draw rejected", "27.5.0", "event", 409, 200, 1, true},
-		{"sound rejected", "27.5.0", "event", 200, 404, 2, true},
+		{"draw rejected", "29.1.0", "event", 409, 200, 1, true},
+		{"missing audio file", "29.1.0", "event", 200, 404, 2, true},
 		{"old firmware", "24.2.0", "event", 200, 200, 0, true},
 		{"unknown sound", "27.5.0", "missing", 200, 200, 0, true},
 	} {
@@ -159,16 +163,25 @@ func TestNotifyWireAndFailureOrdering(t *testing.T) {
 					t.Error(err)
 				}
 				calls <- call{r.URL.Path, body}
+				var status int
 				switch r.URL.Path {
 				case "/api/display/draw":
-					w.WriteHeader(tc.drawStatus)
+					status = tc.drawStatus
 				case "/api/audio/play":
-					w.WriteHeader(tc.audioStatus)
+					status = tc.audioStatus
 				default:
 					t.Errorf("path %s", r.URL.Path)
-					w.WriteHeader(404)
+					status = 404
 				}
-				w.Write([]byte(`{"result":"OK"}`))
+				w.WriteHeader(status)
+				switch status {
+				case 409:
+					w.Write([]byte(`{"error":"Not drawn due to low priority"}`))
+				case 404:
+					w.Write([]byte(`{"error":"Failed to play audio"}`))
+				default:
+					w.Write([]byte(`{"result":"OK"}`))
+				}
 			}))
 			defer srv.Close()
 			client, err := busybar.New(busybar.Config{Addr: srv.URL})
@@ -176,7 +189,7 @@ func TestNotifyWireAndFailureOrdering(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = client.Notify(context.Background(), "Laundry done", busybar.NotificationOptions{
-				Line2: "Ready", Icon: "check", Sound: tc.sound, BackgroundColor: "#0000FFFF", Duration: 10,
+				Line2: "Laundry done", Icon: "check", Sound: tc.sound, BackgroundColor: "#0000FFFF", Duration: 10,
 				Font: busybar.FontBold, Line2Font: busybar.FontTiny,
 				Priority: busybar.NotificationPriorityInterrupt, ApplicationName: "laundry",
 			})
@@ -203,6 +216,9 @@ func TestNotifyWireAndFailureOrdering(t *testing.T) {
 				t.Fatalf("icon %v", icon)
 			}
 			first, second := elements[2].(map[string]any), elements[3].(map[string]any)
+			if first["width"] != float64(62) || first["scroll_rate"] != float64(1200) || second["width"] != nil || second["scroll_rate"] != nil {
+				t.Fatalf("wire scrolling: %v %v", first, second)
+			}
 			if first["font"] != "bold" || first["y"] != float64(-1) || first["align"] != "top_left" || second["font"] != "tiny" || second["y"] != float64(15) || second["align"] != "bottom_left" {
 				t.Fatalf("wire fonts or anchors: %v %v", first, second)
 			}
@@ -219,7 +235,11 @@ func TestNotifyWireAndFailureOrdering(t *testing.T) {
 			}
 			if tc.drawStatus != 200 || tc.audioStatus != 200 {
 				var httpErr *busybar.HTTPError
-				if !errors.As(err, &httpErr) {
+				status, message := tc.drawStatus, "Not drawn due to low priority"
+				if tc.drawStatus == 200 {
+					status, message = tc.audioStatus, "Failed to play audio"
+				}
+				if !errors.As(err, &httpErr) || httpErr.StatusCode != status || httpErr.Message != message {
 					t.Fatalf("HTTP error lost: %v", err)
 				}
 			}
