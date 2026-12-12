@@ -79,11 +79,17 @@ type LogDumpResponse struct {
 	Path   string `json:"path"`
 }
 
-// SystemVersionGet returns the API version. This is the only call that does
-// not send the X-API-Sem-Ver header.
+// SystemVersionGet fetches the device's API version and caches a nonempty version
+// for later requests. This call omits the X-API-Sem-Ver header.
 func (c *Client) SystemVersionGet(ctx context.Context) (*VersionInfo, error) {
 	var out VersionInfo
-	return &out, c.do(ctx, request{method: http.MethodGet, path: "/version"}, &out)
+	err := c.do(ctx, request{method: http.MethodGet, path: "/version"}, &out)
+	if err == nil && out.APISemver != "" {
+		c.mu.Lock()
+		c.apiSemver = out.APISemver
+		c.mu.Unlock()
+	}
+	return &out, err
 }
 
 // SystemStatusGet returns all status groups.

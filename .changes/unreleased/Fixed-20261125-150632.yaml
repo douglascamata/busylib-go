@@ -1,0 +1,3 @@
+kind: Fixed
+body: Show server error messages even when the response has the wrong Content-Type or contains malformed JSON.
+time: 2026-11-25T15:06:32.307915+01:00

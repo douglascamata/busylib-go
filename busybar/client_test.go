@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -156,6 +157,32 @@ func TestVersionFetchedOnceAndHeadersSet(t *testing.T) {
 	}
 }
 
+func TestSystemVersionGetUpdatesCache(t *testing.T) {
+	d := newFakeDevice(t)
+	c := d.client(t, Config{})
+	ctx := context.Background()
+
+	for i, version := range []string{"25.0.0", "26.0.0"} {
+		d.mu.Lock()
+		d.semver = version
+		d.mu.Unlock()
+
+		info, err := c.SystemVersionGet(ctx)
+		if err != nil || info.APISemver != version {
+			t.Fatalf("version lookup: %+v, %v", info, err)
+		}
+		if got := c.APISemver(); got != version {
+			t.Errorf("cached version = %q, want %q", got, version)
+		}
+		if _, err := c.SettingsNameGet(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.versions.Load(); int(got) != i+1 {
+			t.Errorf("/version requests = %d, want %d", got, i+1)
+		}
+	}
+}
+
 func TestConcurrentCallsShareOneVersionFetch(t *testing.T) {
 	d := newFakeDevice(t)
 	c := d.client(t, Config{})
@@ -197,25 +224,42 @@ func TestRetriesOnceAfter405(t *testing.T) {
 }
 
 func TestHTTPErrorCarriesStatusAndMessage(t *testing.T) {
-	d := newFakeDevice(t)
-	d.handle = func(w http.ResponseWriter, r *http.Request) bool {
-		if r.URL.Path == "/api/display/draw" {
-			writeJSON(w, 409, map[string]any{"error": "Not drawn due to low priority", "code": 409})
-			return true
-		}
-		return false
+	cases := []struct {
+		name, contentType, body, message string
+	}{
+		{"error field", "application/json", `{"error":"device busy","message":"try later"}`, "device busy"},
+		{"capitalized error", "application/json", `{"Error":"device busy","message":"try later"}`, "device busy"},
+		{"mixed case message", "application/json", `{"error":{"code":409},"MeSsAgE":"try later"}`, "try later"},
+		{"mislabeled JSON", "text/plain", `{"message":"try later"}`, "try later"},
+		{"numeric text", "text/plain; charset=utf-8", "  1234\n", "1234"},
+		{"text without message field", "text/plain", `{"detail":"try later"}`, `{"detail":"try later"}`},
+		{"malformed JSON", "application/json", "  gateway error {\n", "gateway error {"},
+		{"JSON string", "application/json", `"device busy"`, "device busy"},
+		{"no message", "application/json", `{"code":409}`, "HTTP 409 Conflict"},
+		{"empty body", "application/json", "", "HTTP 409 Conflict"},
 	}
-	c := d.client(t, Config{})
-	err := c.DisplayDraw(context.Background(), DisplayDrawParams{
-		ApplicationName: "t",
-		Elements:        []Element{TextElement{ElementBase: ElementBase{ID: "a"}, Text: "x"}},
-	})
-	var httpErr *HTTPError
-	if !errors.As(err, &httpErr) {
-		t.Fatalf("got %T %v", err, err)
-	}
-	if httpErr.StatusCode != 409 || httpErr.Message != "Not drawn due to low priority" || err.Error() != httpErr.Message {
-		t.Fatalf("%+v", httpErr)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newFakeDevice(t)
+			d.handle = func(w http.ResponseWriter, _ *http.Request) bool {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(http.StatusConflict)
+				io.WriteString(w, tc.body)
+				return true
+			}
+			c := d.client(t, Config{})
+			_, err := c.SettingsNameGet(context.Background())
+			var httpErr *HTTPError
+			if !errors.As(err, &httpErr) {
+				t.Fatalf("got %T %v, want *HTTPError", err, err)
+			}
+			if httpErr.StatusCode != http.StatusConflict || string(httpErr.Body) != tc.body {
+				t.Errorf("status = %d, body = %q, want 409 and %q", httpErr.StatusCode, httpErr.Body, tc.body)
+			}
+			if httpErr.Message != tc.message || err.Error() != tc.message {
+				t.Errorf("message = %q, Error() = %q, want %q", httpErr.Message, err.Error(), tc.message)
+			}
+		})
 	}
 }
 

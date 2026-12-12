@@ -128,8 +128,7 @@ func resolveAddr(cfg Config) (string, bool, error) {
 // Addr returns the normalized origin the client talks to, e.g. http://10.0.4.20.
 func (c *Client) Addr() string { return c.addr }
 
-// APISemver returns the API version reported by the device, or "" before the
-// first successful request.
+// APISemver returns the cached device API version, or "" while it is unknown.
 func (c *Client) APISemver() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -155,8 +154,8 @@ type HTTPError struct {
 	StatusCode int
 	Status     string
 	Body       []byte
-	// Message is the "error" or "message" field of a JSON body, the plain text
-	// body, or the HTTP status line.
+	// Message is the "error" or "message" field of a JSON object, a JSON string,
+	// the plain text body, or the HTTP status line.
 	Message string
 }
 
@@ -165,18 +164,23 @@ func (e *HTTPError) Error() string { return e.Message }
 func newHTTPError(res *http.Response) *HTTPError {
 	body, _ := io.ReadAll(res.Body)
 	e := &HTTPError{StatusCode: res.StatusCode, Status: res.Status, Body: body}
-	if strings.Contains(res.Header.Get("Content-Type"), "application/json") {
-		var parsed struct {
-			Error   string `json:"error"`
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(body, &parsed) == nil {
-			e.Message = parsed.Error
-			if e.Message == "" {
-				e.Message = parsed.Message
-			}
+	var payload struct {
+		Error   any `json:"error"`
+		Message any `json:"message"`
+	}
+	if json.Unmarshal(body, &payload) == nil {
+		e.Message, _ = payload.Error.(string)
+		if e.Message == "" {
+			e.Message, _ = payload.Message.(string)
 		}
 	} else {
+		// A JSON string can also carry the message.
+		_ = json.Unmarshal(body, &e.Message)
+	}
+	// Plain text can also be valid JSON, for example a numeric error code.
+	mediaType, _, _ := strings.Cut(res.Header.Get("Content-Type"), ";")
+	isJSON := strings.EqualFold(strings.TrimSpace(mediaType), "application/json")
+	if e.Message == "" && (!isJSON || !json.Valid(body)) {
 		e.Message = strings.TrimSpace(string(body))
 	}
 	if e.Message == "" {
@@ -308,9 +312,6 @@ func (c *Client) ensureVersion(ctx context.Context) error {
 		err = errors.New("busybar: device returned an empty API version")
 	}
 	c.mu.Lock()
-	if err == nil {
-		c.apiSemver = v.APISemver
-	}
 	fetch.err = err
 	c.versionFetch = nil
 	close(fetch.done)
