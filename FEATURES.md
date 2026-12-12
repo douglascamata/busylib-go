@@ -214,6 +214,50 @@ The callback runs synchronously. An error prevents the write. Replace the whole
 5 minutes–8 hours, 2–35 work cycles, and countdowns from zero to 24 hours.
 Raw snapshot/profile setters remain available for callers managing the wire values.
 
+#### Custom BUSY and CUSTOM themes
+
+Use the [firmware 1.6.2-rc Draw Tool layout](https://github.com/busy-app/busybar-firmware/blob/15e282734518123cbaa1d9f6fe37301c6972e981/assets/frontend/stores/busyThemeStore.ts#L254-L310)
+on a bar with writable `/ext/apps_assets/busy/themes` storage. For example,
+install a 72×16 PNG and select it for future CUSTOM sessions.
+
+```go
+data, err := os.ReadFile("focus.png")
+if err != nil {
+    log.Fatal(err)
+}
+theme, err := bar.BusyThemeCreate(ctx, "focus", "focus.png", data)
+if err != nil {
+    log.Fatal(err)
+}
+if err := bar.BusyThemeSelect(ctx, busybar.BusySlotCustom, theme.Name); err != nil {
+    log.Fatal(err)
+}
+```
+
+Use `BusySlotBusy` for BUSY. Selection updates one stored profile and leaves
+the current session alone. If selection fails, retry it with the saved name.
+Creation adds `_2`, `_3`, etc. for `busy` and existing names, ignoring case.
+Use 1–64 ASCII letters, digits, hyphens or underscores for names. Supply a
+file name without directories and a lowercase `.png` or `.anim` extension.
+
+`BusyThemeGet(ctx, theme.Name)` checks for a Draw Tool config (order 1000)
+and a background in the same folder. Download it with
+`StorageRead(ctx, theme.BackgroundPath)`. Use
+`BusyThemeReplace(ctx, theme.Name, "focus.anim", animationBytes)` to change
+the background for all profiles that use that name. Supply a prepared 72×16
+`bicycle1` animation. Go checks its header and chunk sizes and sends the bytes
+unchanged. It does not encode animations or validate individual frames.
+
+Serialize edits per bar. These storage calls are not atomic. A replacement
+uploads a fresh background (for example, `focus~1.png`), backs up the old
+config as `theme~1.json` or the next free number, then writes `theme.json`.
+If the last write fails, Go tries to restore the prior config. If that also
+fails, the error gives the backup path. Once connected, read that file with
+`StorageRead` and write its bytes to the same folder's `theme.json` with
+`StorageWrite`. After an interrupted creation, check the name with
+`BusyThemeGet` before retrying. Old files and unfinished uploads use storage.
+The helpers never remove files or folders.
+
 ### Local access tokens
 
 Firmware 1.2.3 (API 27.5.0) adds separate, revocable credentials for integrations:
