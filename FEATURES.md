@@ -412,6 +412,46 @@ For files already supplied by the firmware, use `StockPath` instead of `Path`;
 no upload is needed. A stock path must name a file in `shared/images/` or
 `shared/sounds/`. Other stock directories are not supported by these endpoints.
 
+### Find and copy assets
+
+`AssetsDiscover` lists stock files, BUSY theme directories and uploads without
+reading file contents. It returns images, animations, sounds, fonts and themes
+in that order. Within each kind it sorts by name, application and reference.
+Files with the same name stay separate. Missing folders are skipped. A failure
+to list a folder present on the bar returns an error.
+
+An empty `ApplicationName` means the asset came with the firmware. Use
+`Reference` as `StockPath` for supported shared files. BUSY assets and theme
+directories are for browsing. For uploads, use `Reference` as `Path` with the
+owning application. Use `DevicePath()` for storage access.
+
+To use another application's upload, copy it into your application first.
+This example looks for a sound in a subdirectory and plays the copy.
+
+```go
+assets, err := bar.AssetsDiscover(ctx)
+if err != nil {
+    return err
+}
+for _, asset := range assets {
+    if asset.ApplicationName != "alerts" || asset.Reference != "sounds/done.wav" {
+        continue
+    }
+    sound, err := bar.AssetsCopy(ctx, asset, "demo")
+    if err != nil {
+        return err
+    }
+    return bar.AudioPlay(ctx, busybar.AudioPlayParams{
+        ApplicationName: sound.ApplicationName, Path: sound.Reference,
+    })
+}
+return fmt.Errorf("alerts has no sounds/done.wav")
+```
+
+`AssetsCopy` preserves the bytes and relative path. It overwrites any file at
+that path in the destination application. Copying to the owner makes no
+requests. Only uploads can be copied.
+
 ## Image and audio conversion
 
 Import `github.com/douglascamata/busylib-go/media`. Each converter takes file
