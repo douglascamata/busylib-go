@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/douglascamata/busylib-go/internal/secretquery"
 	"github.com/douglascamata/busylib-go/statestream/pb"
 )
 
@@ -41,6 +42,9 @@ type Options struct {
 	// a scheme ws:// is used. Local streams default to DefaultLocalAddr and
 	// append /api/status/ws when the URL has no path. Remote streams require it.
 	Addr string
+	// UsePathPrefix treats the local Addr path as a reverse proxy prefix
+	// before /api/status/ws. Remote streams ignore this option.
+	UsePathPrefix bool
 	// HTTPAccessPassword is sent as the x-api-token query parameter (local only).
 	HTTPAccessPassword string
 	// Token authenticates a remote stream.
@@ -117,9 +121,13 @@ func NewLocal(opts Options) (*Stream, error) {
 	}
 	u, err := url.Parse(resolveProtocol(opts.Addr))
 	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("statestream: invalid address %q", opts.Addr)
+		return nil, errors.New("statestream: invalid address")
 	}
-	if u.Path == "" || u.Path == "/" {
+	if opts.UsePathPrefix {
+		path := strings.TrimRight(u.EscapedPath(), "/") + "/api/status/ws"
+		u = &url.URL{Scheme: u.Scheme, Host: u.Host, RawPath: path}
+		u.Path, _ = url.PathUnescape(path) // EscapedPath always returns a valid path.
+	} else if u.Path == "" || u.Path == "/" {
 		u.Path = "/api/status/ws"
 	}
 	if opts.HTTPAccessPassword != "" {
@@ -153,6 +161,9 @@ func newStream(remote bool, wsURL string, opts Options) *Stream {
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = http.DefaultClient
 	}
+	if !remote && opts.HTTPAccessPassword != "" {
+		opts.HTTPClient = secretquery.Client(opts.HTTPClient)
+	}
 	return &Stream{remote: remote, url: wsURL, opts: opts, status: initialStatus(), token: opts.Token, subs: map[string]struct{}{}}
 }
 
@@ -176,7 +187,7 @@ func resolveProtocol(addr string) string {
 	return "ws://" + addr
 }
 
-// URL returns the WebSocket URL the stream connects to.
+// URL returns the WebSocket URL, including any local access key. Do not log it.
 func (s *Stream) URL() string { return s.url }
 
 // Status returns the current status snapshot.
@@ -408,6 +419,9 @@ func (s *Stream) dial(ctx context.Context) (*websocket.Conn, error) {
 	defer cancel()
 	conn, _, err := websocket.Dial(dialCtx, s.url, &websocket.DialOptions{HTTPClient: s.opts.HTTPClient})
 	if err != nil {
+		if !s.remote && s.opts.HTTPAccessPassword != "" {
+			return nil, secretquery.Redact(err)
+		}
 		return nil, err
 	}
 	conn.SetReadLimit(1 << 20)

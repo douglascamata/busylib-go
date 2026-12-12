@@ -1,0 +1,3 @@
+kind: Added
+body: Set UsePathPrefix on busybar.Config and statestream.Options to reach a device through a reverse proxy path for HTTP and local WebSocket connections.
+time: 2026-12-12T17:18:18.940296+01:00

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,6 +106,74 @@ func cancelAndWait(t *testing.T, cancel context.CancelFunc, done <-chan error) {
 	cancel()
 	if err := recv(t, done, "Run to stop"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run returned %v", err)
+	}
+}
+
+func TestStreamPathPrefix(t *testing.T) {
+	local, err := NewLocal(Options{Addr: "https://bar.local/custom?channel=1"})
+	if err != nil || local.URL() != "wss://bar.local/custom?channel=1" {
+		t.Fatal("explicit local endpoint changed")
+	}
+	remote, err := NewRemote(Options{Addr: "https://cloud.example/custom", UsePathPrefix: true})
+	if err != nil || remote.URL() != "wss://cloud.example/custom" {
+		t.Fatal("remote endpoint changed")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/bars/a%2Fb/api/status/ws" || r.URL.RawQuery != "x-api-token=aB12" || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected WebSocket handshake")
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		conn.Read(r.Context())
+		conn.Read(r.Context())
+	}))
+	defer server.Close()
+	addr := strings.Replace(server.URL, "://", "://user:pass@", 1) + "/bars/a%2Fb///?token=ignored#fragment"
+	s, err := NewLocal(Options{Addr: addr, UsePathPrefix: true, HTTPAccessPassword: "aB12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{})
+	cancel, done := runAsync(s, Callbacks{Ready: func() { close(ready) }})
+	defer cancelAndWait(t, cancel, done)
+	recv(t, ready, "prefixed WebSocket handshake")
+}
+
+func TestLocalDialErrorOmitsKey(t *testing.T) {
+	cause := errors.New("dial failed")
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, cause
+	})}
+	s, err := NewLocal(Options{HTTPClient: client, HTTPAccessPassword: "Test1234"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Run(t.Context(), Callbacks{})
+	if !errors.Is(err, cause) || strings.Contains(err.Error(), "Test1234") {
+		t.Fatal("expected a dial error without the access key")
+	}
+}
+
+func TestLocalDialDoesNotForwardKeyOnRedirect(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/status/ws" {
+			t.Error("followed a redirect with a local access key")
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, "/other", http.StatusFound)
+	}))
+	defer server.Close()
+	s, err := NewLocal(Options{Addr: server.URL, HTTPAccessPassword: "Test1234"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run(t.Context(), Callbacks{}); err == nil || strings.Contains(err.Error(), "Test1234") {
+		t.Fatal("expected a handshake error without the access key")
 	}
 }
 

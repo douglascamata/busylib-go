@@ -30,6 +30,10 @@ func TestNewResolvesAddr(t *testing.T) {
 		{"bare ip", Config{Addr: " 192.168.1.5 "}, "http://192.168.1.5", "http://192.168.1.5/api", false},
 		{"host and port", Config{Addr: "bar.local:8080"}, "http://bar.local:8080", "http://bar.local:8080/api", false},
 		{"drops path", Config{Addr: "https://example.com/busybar/"}, "https://example.com", "https://example.com/api", false},
+		{"device prefix", Config{Addr: "bar.local:8080/a/b", UsePathPrefix: true}, "http://bar.local:8080/a/b", "http://bar.local:8080/a/b/api", false},
+		{"device root", Config{Addr: "https://example.com///", UsePathPrefix: true}, "https://example.com", "https://example.com/api", false},
+		{"cloud ignores prefix", Config{Addr: "api.busy.app/busybar/", UsePathPrefix: true, Token: "t"}, "https://api.busy.app", "https://api.busy.app/busybar", false},
+		{"cloud prefix needs token", Config{Addr: "api.stage.busy.app/bar", UsePathPrefix: true}, "", "", true},
 		{"proxy defaults to https", Config{Addr: "api.busy.app", Token: "t"}, "https://api.busy.app", "https://api.busy.app/busybar", false},
 		{"proxy keeps explicit http", Config{Addr: "http://api.dev.busy.app", Token: "t"}, "http://api.dev.busy.app", "http://api.dev.busy.app/busybar", false},
 		{"proxy needs token", Config{Addr: "api.busy.app"}, "", "", true},
@@ -56,6 +60,37 @@ func TestNewResolvesAddr(t *testing.T) {
 				t.Fatalf("got %q %q want %q %q", c.Addr(), c.baseURL, tc.wantAddr, tc.wantBase)
 			}
 		})
+	}
+}
+
+func TestDevicePathPrefix(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" {
+			t.Error("device URL credentials or query reached the server")
+		}
+		switch r.URL.EscapedPath() {
+		case "/bars/a%2Fb/api/version":
+			if r.Header.Get("X-API-Token") != "" {
+				t.Error("version request carried the access key")
+			}
+			writeJSON(w, 200, VersionInfo{APISemver: "29.1.0"})
+		case "/bars/a%2Fb/api/name":
+			if r.Header.Get("X-API-Token") != "local" || r.Header.Get("X-API-Sem-Ver") != "29.1.0" {
+				t.Error("missing device headers")
+			}
+			writeJSON(w, 200, NameInfo{Name: "Bar"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	addr := strings.Replace(server.URL, "://", "://user:pass@", 1) + "/bars/a%2Fb///?token=ignored#fragment"
+	c, err := New(Config{Addr: addr, UsePathPrefix: true, HTTPAccessPassword: "local"})
+	if err != nil || c.Addr() != server.URL+"/bars/a%2Fb" {
+		t.Fatal("unexpected device address")
+	}
+	if name, err := c.SettingsNameGet(t.Context()); err != nil || name.Name != "Bar" {
+		t.Fatalf("name lookup failed: %v", err)
 	}
 }
 
