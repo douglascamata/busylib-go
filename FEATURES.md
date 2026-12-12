@@ -97,6 +97,17 @@ busybar.New(busybar.Config{Addr: "api.busy.app", Token: token}) // remote proxy
 
 `SetToken` and `SetHTTPAccessPassword` change credentials at runtime.
 
+For a reverse proxy, set `UsePathPrefix: true` in `busybar.Config` and
+`statestream.Options` for `NewLocal`. With `Addr: "https://gateway.local/bar/"`,
+HTTP requests use `/bar/api/` and the local stream uses `/bar/api/status/ws`.
+The prefix excludes trailing slashes, user information, the query and the
+fragment. Without this option, HTTP ignores the path and a local stream uses
+a non-root path as the complete endpoint. BUSY Cloud keeps its fixed
+`/busybar` HTTP prefix. Remote stream URLs are unchanged.
+
+On firmware 1.6.2-rc, use `SystemStatusPowerGet` to read battery and charging
+status. This release has no routes to set sleep or charge limits.
+
 ### Timeouts and errors
 
 `Config.Timeout` (default 3s) applies to a call only when its context has no
@@ -230,8 +241,18 @@ bar.SetHTTPAccessPassword(token.Token)
 Use `SettingsAccessTokensGet` to list metadata, `SettingsAccessTokenRevoke`
 with a `ShortID` to revoke one token, or `SettingsAccessTokensDeleteAll` to
 revoke all. Older firmware returns an HTTP error for unsupported endpoints.
-`HTTPAccessPassword` accepts a device PIN or local token through `X-API-Token`.
+`HTTPAccessPassword` accepts a device access key or local token through `X-API-Token`.
 `Config.Token` remains the separate cloud bearer token.
+
+`SettingsAccessSet` requires a key for `HTTPAccessKey` mode. A PIN of 4 to 10
+digits works on both old and new devices. Starting with API 29.1.0 (firmware
+1.6.2-rc), the key can contain 4 to 32 ASCII letters or digits. The client
+rejects malformed keys before any request and checks the API version before
+sending a key outside the PIN format. After changing the key, call
+`SetHTTPAccessPassword` to use it for subsequent requests. Keep request URLs
+and `Stream.URL()` out of logs because the firmware uses query parameters for
+key changes and local WebSocket authentication. The client does not follow
+redirects for requests that carry these keys in the query.
 
 ## JavaScript apps
 

@@ -1,0 +1,3 @@
+kind: Fixed
+body: Access key changes and local WebSocket connections with a password skip redirects and omit credential queries from network error URLs.
+time: 2026-12-12T17:18:19.424032+01:00

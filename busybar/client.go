@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/douglascamata/busylib-go/internal/secretquery"
 )
 
 const (
@@ -35,9 +36,12 @@ type Config struct {
 	// https://. Empty means the USB-Ethernet device address, or the BUSY
 	// proxy when Token is set.
 	Addr string
+	// UsePathPrefix keeps the path in Addr before /api for a reverse proxy.
+	// The BUSY proxy always uses /busybar and ignores this option.
+	UsePathPrefix bool
 	// Token is the bearer token for the BUSY proxy (https://api.busy.app).
 	Token string
-	// HTTPAccessPassword is the device PIN or a local access token (X-API-Token).
+	// HTTPAccessPassword is the device access key or a local token (X-API-Token).
 	HTTPAccessPassword string
 	// Timeout is the default per-request timeout. Zero means DefaultTimeout;
 	// a negative value disables the default.
@@ -107,7 +111,7 @@ func resolveAddr(cfg Config) (string, bool, error) {
 	}
 	u, err := url.Parse(addr)
 	if err != nil || u.Host == "" {
-		return "", false, fmt.Errorf("busybar: invalid address %q", cfg.Addr)
+		return "", false, errors.New("busybar: invalid address")
 	}
 	u.Scheme = strings.ToLower(u.Scheme)
 	u.Host = strings.ToLower(u.Host)
@@ -122,10 +126,13 @@ func resolveAddr(cfg Config) (string, bool, error) {
 	if proxy && cfg.Token == "" {
 		return "", false, errors.New("busybar: token is required for the BUSY proxy")
 	}
+	if cfg.UsePathPrefix && !proxy {
+		origin += strings.TrimRight(u.EscapedPath(), "/")
+	}
 	return origin, proxy, nil
 }
 
-// Addr returns the normalized origin the client talks to, e.g. http://10.0.4.20.
+// Addr returns the normalized device or cloud address, including any opted-in path prefix.
 func (c *Client) Addr() string { return c.addr }
 
 // APISemver returns the cached device API version, or "" while it is unknown.
@@ -142,7 +149,7 @@ func (c *Client) SetToken(token string) {
 	c.token = token
 }
 
-// SetHTTPAccessPassword replaces the device PIN or local token (X-API-Token).
+// SetHTTPAccessPassword replaces the device access key or local token (X-API-Token).
 func (c *Client) SetHTTPAccessPassword(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -190,11 +197,13 @@ func newHTTPError(res *http.Response) *HTTPError {
 }
 
 type request struct {
-	method      string
-	path        string
-	query       url.Values
-	body        []byte
-	contentType string
+	method       string
+	path         string
+	query        url.Values
+	body         []byte
+	contentType  string
+	checkVersion func(string) error
+	secretQuery  bool
 }
 
 func jsonRequest(method, path string, v any) (request, error) {
@@ -280,6 +289,16 @@ func (c *Client) send(ctx context.Context, req request) (*http.Response, error) 
 		}
 	}
 	c.mu.RUnlock()
+	// Check the version on this specific attempt, including a retry after 405.
+	if req.checkVersion != nil {
+		if err := req.checkVersion(httpReq.Header.Get("X-API-Sem-Ver")); err != nil {
+			return nil, err
+		}
+	}
+	if req.secretQuery {
+		res, err := secretquery.Client(c.http).Do(httpReq)
+		return res, secretquery.Redact(err)
+	}
 	return c.http.Do(httpReq)
 }
 
