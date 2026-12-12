@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"testing"
 	"time"
@@ -11,20 +12,53 @@ import (
 	"github.com/douglascamata/busylib-go/busybar"
 	"github.com/douglascamata/busylib-go/discovery"
 	"github.com/enbility/zeroconf/v3"
+	"github.com/enbility/zeroconf/v3/api"
 )
 
-// This test sends real multicast packets.
+// On macOS, selecting an interface per packet can still use the default
+// multicast route. Bind the publisher's outgoing traffic to loopback.
+type loopbackFactory struct{ api.ConnectionFactory }
+
+func (f loopbackFactory) CreateIPv4Conn(ifaces []net.Interface) (api.PacketConn, error) {
+	conn, err := f.ConnectionFactory.CreateIPv4Conn(ifaces)
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.SetMulticastInterface(&ifaces[0]); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// Keep real mDNS traffic on this machine, independent of Wi-Fi and VPN routes.
 func TestDiscoverLocalAdvertisement(t *testing.T) {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loopback []net.Interface
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagLoopback != 0 && iface.Flags&net.FlagUp != 0 {
+			loopback = []net.Interface{iface}
+			break
+		}
+	}
+	if len(loopback) == 0 {
+		t.Fatal("no active loopback interface")
+	}
+
 	id := fmt.Sprintf("busylib-go-test-%d", time.Now().UnixNano())
 	server, err := zeroconf.RegisterProxy("busybar-"+id, "_http._tcp", "local.", 80,
 		id+".local.", []string{"192.0.2.10", "10.0.4.20", "2001:db8::1"},
-		[]string{"name=Discovery Test Bar"}, nil, zeroconf.TTL(5))
+		[]string{"name=Discovery Test Bar"}, loopback, zeroconf.TTL(5),
+		zeroconf.WithServerConnFactory(loopbackFactory{zeroconf.NewConnectionFactory()}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer server.Shutdown()
 
-	devices, err := discovery.Discover(context.Background(), discovery.Options{Timeout: 3 * time.Second})
+	devices, err := discovery.Discover(context.Background(), discovery.Options{Timeout: 3 * time.Second, Interfaces: loopback})
 	if err != nil {
 		t.Fatal(err)
 	}
