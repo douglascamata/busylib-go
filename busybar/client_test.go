@@ -228,7 +228,11 @@ func TestHTTPErrorCarriesStatusAndMessage(t *testing.T) {
 		name, contentType, body, message string
 	}{
 		{"error field", "application/json", `{"error":"device busy","message":"try later"}`, "device busy"},
+		{"capitalized error", "application/json", `{"Error":"device busy","message":"try later"}`, "device busy"},
+		{"mixed case message", "application/json", `{"error":{"code":409},"MeSsAgE":"try later"}`, "try later"},
 		{"mislabeled JSON", "text/plain", `{"message":"try later"}`, "try later"},
+		{"numeric text", "text/plain; charset=utf-8", "  1234\n", "1234"},
+		{"text without message field", "text/plain", `{"detail":"try later"}`, `{"detail":"try later"}`},
 		{"malformed JSON", "application/json", "  gateway error {\n", "gateway error {"},
 		{"JSON string", "application/json", `"device busy"`, "device busy"},
 		{"no message", "application/json", `{"code":409}`, "HTTP 409 Conflict"},
@@ -252,8 +256,8 @@ func TestHTTPErrorCarriesStatusAndMessage(t *testing.T) {
 			if httpErr.StatusCode != http.StatusConflict || string(httpErr.Body) != tc.body {
 				t.Errorf("status = %d, body = %q, want 409 and %q", httpErr.StatusCode, httpErr.Body, tc.body)
 			}
-			if got := httpErr.Message; got != tc.message {
-				t.Errorf("message = %q, want %q", got, tc.message)
+			if httpErr.Message != tc.message || err.Error() != tc.message {
+				t.Errorf("message = %q, Error() = %q, want %q", httpErr.Message, err.Error(), tc.message)
 			}
 		})
 	}

@@ -164,19 +164,24 @@ func (e *HTTPError) Error() string { return e.Message }
 func newHTTPError(res *http.Response) *HTTPError {
 	body, _ := io.ReadAll(res.Body)
 	e := &HTTPError{StatusCode: res.StatusCode, Status: res.Status, Body: body}
-	var payload any
-	if json.Unmarshal(body, &payload) != nil {
-		e.Message = strings.TrimSpace(string(body))
-	} else {
-		switch value := payload.(type) {
-		case map[string]any:
-			e.Message, _ = value["error"].(string)
-			if e.Message == "" {
-				e.Message, _ = value["message"].(string)
-			}
-		case string:
-			e.Message = value
+	var payload struct {
+		Error   any `json:"error"`
+		Message any `json:"message"`
+	}
+	if json.Unmarshal(body, &payload) == nil {
+		e.Message, _ = payload.Error.(string)
+		if e.Message == "" {
+			e.Message, _ = payload.Message.(string)
 		}
+	} else {
+		// A JSON string can also carry the message.
+		_ = json.Unmarshal(body, &e.Message)
+	}
+	// Plain text can also be valid JSON, for example a numeric error code.
+	mediaType, _, _ := strings.Cut(res.Header.Get("Content-Type"), ";")
+	isJSON := strings.EqualFold(strings.TrimSpace(mediaType), "application/json")
+	if e.Message == "" && (!isJSON || !json.Valid(body)) {
+		e.Message = strings.TrimSpace(string(body))
 	}
 	if e.Message == "" {
 		e.Message = "HTTP " + res.Status
