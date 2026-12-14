@@ -1,0 +1,3 @@
+kind: Added
+body: Use AssetsDiscover to list stock files, BUSY themes and uploads by application. AssetsCopy copies an upload to another application without converting it again.
+time: 2026-12-12T17:15:46.651994+01:00
