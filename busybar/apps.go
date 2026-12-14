@@ -3,6 +3,7 @@ package busybar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,6 +26,13 @@ type AppListResult struct {
 	Apps []AppInfo `json:"apps"`
 }
 
+type AppRunningResult struct {
+	AppID string `json:"app_id"`
+}
+
+// ErrAppInstallLocalOnly means direct package installation needs USB or Wi-Fi.
+var ErrAppInstallLocalOnly = errors.New("busybar: app staging and direct installation require a local connection")
+
 // AppStageResult holds a single-use installation key and the app it selects.
 // Installed is present when installation would replace an existing app.
 type AppStageResult struct {
@@ -41,18 +49,28 @@ type AppSettingsDocument struct {
 	Values  map[string]json.RawMessage `json:"values"`
 }
 
-// AppsList lists installed JavaScript apps. App methods require a local
-// connection (USB or Wi-Fi). They are supported by firmware 1.3.1, API 27.14.0.
+// AppsList lists installed JavaScript apps. Firmware 1.6.2-rc also allows
+// listing, controls, settings and queue operations through BUSY Cloud.
 func (c *Client) AppsList(ctx context.Context) (*AppListResult, error) {
 	var out AppListResult
 	return &out, c.do(ctx, request{method: http.MethodGet, path: "/apps/list"}, &out)
 }
 
-// AppsStage uploads a TAR or TGZ package and returns the app it would install.
+// AppsRunningGet returns the running JavaScript app ID. Firmware 1.6.2-rc
+// returns HTTP 404 when no app is running.
+func (c *Client) AppsRunningGet(ctx context.Context) (*AppRunningResult, error) {
+	var out AppRunningResult
+	return &out, c.do(ctx, request{method: http.MethodGet, path: "/apps/running"}, &out)
+}
+
+// AppsStage uploads a TAR or TGZ package locally and returns the app it would install.
 // The archive must contain an app directory, with appmeta/manifest.json inside.
 // Use a longer context deadline if upload and unpacking need more time.
 // Coordinate staging and installation per device: a later stage replaces the key.
 func (c *Client) AppsStage(ctx context.Context, data []byte) (*AppStageResult, error) {
+	if proxyHostRe.MatchString(c.addr) {
+		return nil, ErrAppInstallLocalOnly
+	}
 	var out AppStageResult
 	return &out, c.do(ctx, request{
 		method: http.MethodPost, path: "/apps/stage",
@@ -60,8 +78,11 @@ func (c *Client) AppsStage(ctx context.Context, data []byte) (*AppStageResult, e
 	}, &out)
 }
 
-// AppsInstall installs the package selected by the single-use AppsStage key.
+// AppsInstall installs the package selected by the single-use AppsStage key locally.
 func (c *Client) AppsInstall(ctx context.Context, installKey uint32) error {
+	if proxyHostRe.MatchString(c.addr) {
+		return ErrAppInstallLocalOnly
+	}
 	return c.do(ctx, request{
 		method: http.MethodPost, path: "/apps/install",
 		query: url.Values{"install_key": {strconv.FormatUint(uint64(installKey), 10)}},

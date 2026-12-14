@@ -32,6 +32,8 @@ const (
 	KindBle             UpdateKind = "ble"
 	KindAutoUpdateState UpdateKind = "auto_update_state"
 	KindTimerProfiles   UpdateKind = "timer_profiles"
+	KindAppsState       UpdateKind = "apps_state"
+	KindAppsEvent       UpdateKind = "apps_event"
 )
 
 // Frame is a display frame decompressed and converted to RGBA.

@@ -316,15 +316,24 @@ redirects for requests that carry these keys in the query.
 
 ## JavaScript apps
 
-Firmware 1.3.1 (API 27.14.0) supports managing JavaScript apps on the bar.
-These methods need a local USB or Wi-Fi connection. The cloud proxy does not
-serve them. JavaScript runs on the bar; Go only sends the management requests.
+Firmware 1.3.1 (API 27.14.0) supports local app management over USB or Wi-Fi.
+On firmware 1.6.2-rc (API 29.1.0), the [cloud proxy](https://github.com/busy-app/busybar-firmware/blob/15e282734518123cbaa1d9f6fe37301c6972e981/applications/services/mqtt/modules/mqtt_http_proxy.c#L25-L63)
+also allows listing, launch, quit, removal, settings, running-app lookup and
+the app queue. `AppsStage` and `AppsInstall` return `busybar.ErrAppInstallLocalOnly`
+before sending a package or key to BUSY Cloud.
+
+On 1.6.2-rc, [app IDs](https://github.com/busy-app/busybar-firmware/blob/15e282734518123cbaa1d9f6fe37301c6972e981/lib/js_app/js_app_common.c)
+have at least three nonempty parts separated by dots and at most 63 characters
+in total. Each part allows lowercase ASCII letters, digits, underscores and
+hyphens. The queue checks this format. Existing controls and settings pass IDs
+through so older devices can still accept names such as `app.test`.
 
 `AppsList` returns each app's ID, name, version, required API version, author,
 description, icon path, and debug flag. Use `AppsLaunch(ctx, appID)` to launch
 one and `AppsQuit(ctx)` to quit the running app. A higher-priority application
 can prevent launch. Launch confirms the request before script initialization
-finishes. Quitting when no app runs returns HTTP 409.
+finishes. Quitting when no app runs returns HTTP 409. On 1.6.2-rc,
+`AppsRunningGet(ctx)` returns the running app's `AppID` or HTTP 404 when idle.
 
 Installation has two steps. `AppsStage` uploads a TAR or TGZ package and returns
 a single-use key. Its `Staged` field describes the new app. `Installed` describes
@@ -371,6 +380,54 @@ err = bar.AppsSettingsSet(ctx, "com.example.my-app", *document)
 `AppsSettingsSet` replaces the whole document, including every schema field and
 the matching version. The device validates it and drops unknown keys.
 `AppsSettingsReset(ctx, appID)` restores the app's default values.
+
+### Queue installs and removals (1.6.2-rc)
+
+Start the [state stream](#statestream) before you submit a batch. Create a
+fresh `statestream.AppQueueTracker` and use `tracker.Observe` as the `Data`
+callback. For a remote stream, set `tracker.BarID` and subscribe to that bar
+before starting the stream. Wait for `Ready` and keep the stream running.
+The tracker records results even if they arrive before the HTTP reply.
+
+```go
+added, err := bar.AppsQueueAdd(ctx, []busybar.AppQueueRequestItem{
+    {AppID: "com.example.clock", Operation: busybar.AppQueueOperation{
+        Type: busybar.AppQueueInstall, URL: "https://example.com/clock.tgz", Version: "1.2.3",
+    }},
+    {AppID: "com.example.old", Operation: busybar.AppQueueOperation{Type: busybar.AppQueueRemove}},
+})
+if err != nil {
+    log.Fatal(err)
+}
+for _, item := range added.Result {
+    if item.ItemID == nil {
+        log.Printf("%s was not queued (%s)", item.AppID, item.Error)
+        continue
+    }
+    fmt.Println(item.AppID, *item.ItemID) // Zero is a valid ID.
+}
+```
+
+Send 1–100 operations. For installs the bar downloads the package from the
+URL. The version is optional. [Firmware](https://github.com/busy-app/busybar-firmware/blob/15e282734518123cbaa1d9f6fe37301c6972e981/applications/services/web_server/http_api/api_apps.c)
+validates the batch before enqueueing. HTTP 202 can include accepted items,
+a failure such as `queue_full` or `timeout`, then `skipped` for later items.
+Check every entry before retrying to avoid duplicate work.
+
+`AppsQueueGet(ctx)` lists outstanding items oldest first. An active item has
+a step and may have a percentage. A nil `Progress` means no percentage was
+reported. Use `AppsQueueCancel(ctx, itemID)` or `AppsQueueCancelAll(ctx)` to
+request cancellation. An operation already in progress can still finish.
+
+For each accepted ID, call `tracker.Lookup(itemID)` as updates arrive.
+`Detail` reports progress. A non-nil `Result` is final. Its `GetError()`
+is `apps.QueueError_QUEUE_ERROR_NONE` on success (package `statestream/pb/apps`).
+The [protocol](https://github.com/busy-app/busybar-protobuf/blob/3beb0e2524c93d7a12d1f3c67d17e2f79904d545/state/apps.proto)
+allows missing or late progress. Raw `KindAppsState` and `KindAppsEvent`
+updates retain wire order. The tracker ignores progress after completion.
+Use a deadline. If the stream disconnects and you miss the result, absence
+from the queue cannot tell you whether the operation succeeded. Discard the
+tracker after the batch because IDs repeat after reset or counter wrap.
 
 ## Notifications
 

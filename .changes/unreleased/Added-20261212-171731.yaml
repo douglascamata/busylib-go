@@ -1,0 +1,7 @@
+kind: Added
+body: >-
+  On firmware 1.6.2-rc, look up the running app, queue URL installs and
+  removals, cancel operations, and track progress and completion in the
+  state stream. BUSY Cloud also supports app controls and settings.
+  Direct package staging and installation require a local connection.
+time: 2026-12-12T17:17:31.702368+01:00

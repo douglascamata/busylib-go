@@ -34,9 +34,11 @@ lint-actions:
 	env $${token:+GH_TOKEN="$$token"} $(ZIZMOR) --persona=pedantic .github/workflows
 
 ## generate-proto: regenerate $(PB_DIR) from $(PROTO_DIR) (needs protoc and protoc-gen-go)
+# Keep BSB_State.Apps.State separate from BSB_State.State in Go.
 generate-proto:
 	protoc -I $(PROTO_DIR) --go_out=. --go_opt=module=$(shell go list -m) \
-		$(foreach f,$(PROTOS),--go_opt=M$(f)=$(PB_PKG)) $(PROTOS)
+		$(foreach f,$(filter-out state/apps.proto,$(PROTOS)),--go_opt=M$(f)=$(PB_PKG)) \
+		--go_opt=Mstate/apps.proto=$(PB_PKG)/apps $(PROTOS)
 
 ## update-protos: fetch the latest upstream schemas, then regenerate
 update-protos:
